@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>PrivateChat</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;700&display=swap');
+
+  :root {
+    --bg:        #0d0f14;
+    --surface:   #161922;
+    --border:    #252a36;
+    --h-color:   #ff6b6b;
+    --a-color:   #4ecdc4;
+    --sys-color: #555e73;
+    --text:      #dde3f0;
+    --text-muted:#6b7592;
+    --input-bg:  #1e2330;
+    --radius:    14px;
+    --glow-h:    0 0 24px rgba(255,107,107,.35);
+    --glow-a:    0 0 24px rgba(78,205,196,.35);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'DM Sans', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  /* ── noise overlay ────────────────────────── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.04'/%3E%3C/svg%3E");
+    pointer-events: none; z-index: 0;
+  }
+
+  /* ──────────────────────────────────────────
+     LOGIN SCREEN
+  ─────────────────────────────────────────── */
+  #login-screen {
+    position: relative; z-index: 1;
+    display: flex; flex-direction: column;
+    align-items: center; gap: 32px;
+    animation: fadeUp .5s ease;
+  }
+
+  .logo {
+    font-family: 'Space Mono', monospace;
+    font-size: 2rem; font-weight: 700;
+    letter-spacing: -2px;
+  }
+  .logo span { color: var(--h-color); }
+  .logo em   { color: var(--a-color); font-style: normal; }
+
+  .login-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 40px 44px;
+    width: 340px;
+    display: flex; flex-direction: column; gap: 20px;
+  }
+
+  .login-card h2 {
+    font-size: .75rem; font-weight: 500;
+    letter-spacing: .12em; text-transform: uppercase;
+    color: var(--text-muted);
+  }
+
+  .user-select {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  }
+
+  .user-btn {
+    padding: 14px; border-radius: 10px;
+    border: 2px solid var(--border);
+    background: transparent;
+    font-family: 'Space Mono', monospace;
+    font-size: 1.4rem; font-weight: 700;
+    cursor: pointer; transition: all .2s;
+    color: var(--text-muted);
+  }
+  .user-btn.h-btn:hover, .user-btn.h-btn.selected {
+    border-color: var(--h-color);
+    color: var(--h-color);
+    box-shadow: var(--glow-h);
+    background: rgba(255,107,107,.07);
+  }
+  .user-btn.a-btn:hover, .user-btn.a-btn.selected {
+    border-color: var(--a-color);
+    color: var(--a-color);
+    box-shadow: var(--glow-a);
+    background: rgba(78,205,196,.07);
+  }
+
+  .passcode-row {
+    display: flex; gap: 10px;
+  }
+
+  .passcode-input {
+    flex: 1;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 16px;
+    font-family: 'Space Mono', monospace;
+    font-size: .95rem; letter-spacing: .2em;
+    color: var(--text);
+    outline: none;
+    transition: border-color .2s;
+  }
+  .passcode-input:focus { border-color: #3a4060; }
+
+  .login-btn {
+    padding: 13px 22px;
+    border-radius: 10px; border: none;
+    background: var(--border);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    font-weight: 600; font-size: .9rem;
+    cursor: pointer; transition: all .2s;
+    white-space: nowrap;
+  }
+  .login-btn:hover {
+    background: #2e3450;
+    transform: translateY(-1px);
+  }
+
+  .login-error {
+    font-size: .82rem; color: #ff6b6b;
+    text-align: center; min-height: 18px;
+    transition: opacity .2s;
+  }
+
+  /* ──────────────────────────────────────────
+     CHAT SCREEN
+  ─────────────────────────────────────────── */
+  #chat-screen {
+    display: none;
+    position: relative; z-index: 1;
+    width: min(860px, 96vw);
+    height: min(640px, 94vh);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    overflow: hidden;
+    flex-direction: column;
+    box-shadow: 0 40px 80px rgba(0,0,0,.6);
+    animation: fadeUp .4s ease;
+  }
+  #chat-screen.visible { display: flex; }
+
+  /* header */
+  .chat-header {
+    display: flex; align-items: center;
+    justify-content: space-between;
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(255,255,255,.02);
+    flex-shrink: 0;
+  }
+
+  .chat-title {
+    font-family: 'Space Mono', monospace;
+    font-size: 1rem; font-weight: 700;
+    letter-spacing: -0.5px;
+  }
+
+  .online-pills {
+    display: flex; gap: 8px; align-items: center;
+  }
+  .pill {
+    font-family: 'Space Mono', monospace;
+    font-size: .7rem; font-weight: 700;
+    padding: 4px 10px; border-radius: 20px;
+    letter-spacing: .05em;
+  }
+  .pill-h  { background: rgba(255,107,107,.15); color: var(--h-color); }
+  .pill-a  { background: rgba(78,205,196,.15);  color: var(--a-color); }
+  .pill-dot::before {
+    content: '●'; font-size: .5rem;
+    margin-right: 5px; vertical-align: middle;
+    animation: pulse 2s infinite;
+  }
+
+  .logout-btn {
+    background: none; border: 1px solid var(--border);
+    color: var(--text-muted); font-size: .75rem;
+    padding: 5px 12px; border-radius: 8px;
+    cursor: pointer; transition: all .2s;
+    font-family: 'DM Sans', sans-serif;
+  }
+  .logout-btn:hover { border-color: #ff6b6b; color: #ff6b6b; }
+
+  /* messages area */
+  .messages-area {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px 24px;
+    display: flex; flex-direction: column;
+    gap: 4px;
+    scroll-behavior: smooth;
+  }
+  .messages-area::-webkit-scrollbar { width: 5px; }
+  .messages-area::-webkit-scrollbar-track { background: transparent; }
+  .messages-area::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+  /* message bubbles */
+  .msg-row {
+    display: flex;
+    animation: bubbleIn .2s ease;
+  }
+  .msg-row.mine  { justify-content: flex-end; }
+  .msg-row.theirs { justify-content: flex-start; }
+
+  .bubble {
+    max-width: 68%;
+    padding: 10px 15px 8px;
+    border-radius: 16px;
+    position: relative;
+  }
+  .msg-row.mine .bubble {
+    border-bottom-right-radius: 4px;
+    background: rgba(255,107,107,.13);
+    border: 1px solid rgba(255,107,107,.2);
+  }
+  .msg-row.mine.a-user .bubble {
+    background: rgba(78,205,196,.13);
+    border: 1px solid rgba(78,205,196,.2);
+  }
+  .msg-row.theirs .bubble {
+    border-bottom-left-radius: 4px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+  }
+
+  .bubble-name {
+    font-family: 'Space Mono', monospace;
+    font-size: .65rem; font-weight: 700;
+    letter-spacing: .08em;
+    margin-bottom: 4px;
+  }
+  .bubble-text {
+    font-size: .9rem; line-height: 1.45;
+    word-break: break-word;
+  }
+  .bubble-time {
+    font-size: .62rem; color: var(--text-muted);
+    text-align: right; margin-top: 4px;
+  }
+
+  /* system message */
+  .sys-msg {
+    text-align: center;
+    font-size: .72rem; color: var(--sys-color);
+    font-family: 'Space Mono', monospace;
+    padding: 6px 0;
+    letter-spacing: .04em;
+  }
+
+  /* typing indicator */
+  #typing-indicator {
+    min-height: 22px;
+    padding: 0 24px 2px;
+    font-size: .75rem; color: var(--text-muted);
+    font-style: italic;
+    flex-shrink: 0;
+  }
+
+  /* input bar */
+  .input-bar {
+    display: flex; gap: 12px;
+    padding: 16px 20px;
+    border-top: 1px solid var(--border);
+    background: rgba(0,0,0,.2);
+    flex-shrink: 0;
+  }
+
+  #msg-input {
+    flex: 1;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 18px;
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    font-size: .92rem;
+    outline: none;
+    resize: none;
+    height: 46px;
+    transition: border-color .2s;
+  }
+  #msg-input:focus { border-color: #3a4060; }
+
+  #send-btn {
+    width: 46px; height: 46px;
+    border-radius: 12px; border: none;
+    background: var(--border);
+    color: var(--text);
+    font-size: 1.1rem;
+    cursor: pointer; flex-shrink: 0;
+    transition: all .2s;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #send-btn:hover {
+    background: #2e3450;
+    transform: scale(1.05);
+  }
+  #send-btn.h-mode { background: rgba(255,107,107,.3); }
+  #send-btn.a-mode { background: rgba(78,205,196,.3); }
+
+  /* ── animations ───────────────────────────── */
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(16px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes bubbleIn {
+    from { opacity: 0; transform: scale(.95) translateY(6px); }
+    to   { opacity: 1; transform: scale(1) translateY(0); }
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: .3; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ══════════════════════════════════════════
+     LOGIN SCREEN
+══════════════════════════════════════════ -->
+<div id="login-screen">
+  <div class="logo">Private<span>H</span><em>A</em>Chat</div>
+
+  <div class="login-card">
+    <h2>Select User</h2>
+
+    <div class="user-select">
+      <button class="user-btn h-btn" onclick="selectUser('H')">H</button>
+      <button class="user-btn a-btn" onclick="selectUser('A')">A</button>
+    </div>
+
+    <div class="passcode-row">
+      <input type="password" class="passcode-input" id="passcode"
+             placeholder="Passcode" maxlength="12"
+             onkeydown="if(event.key==='Enter') doLogin()" />
+      <button class="login-btn" onclick="doLogin()">Enter →</button>
+    </div>
+
+    <div class="login-error" id="login-error"></div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════
+     CHAT SCREEN
+══════════════════════════════════════════ -->
+<div id="chat-screen">
+  <div class="chat-header">
+    <div class="chat-title">💬 Main Room</div>
+    <div class="online-pills" id="online-pills"></div>
+    <button class="logout-btn" onclick="logout()">Leave</button>
+  </div>
+
+  <div class="messages-area" id="messages-area"></div>
+
+  <div id="typing-indicator"></div>
+
+  <div class="input-bar">
+    <textarea id="msg-input" placeholder="Type a message…"
+              onkeydown="handleKey(event)"
+              oninput="handleTyping()"></textarea>
+    <button id="send-btn" onclick="sendMessage()">➤</button>
+  </div>
+</div>
+
+<script>
+  // ── state ─────────────────────────────────────────────────────────────────
+  let currentUser  = null;
+  let userColor    = null;
+  let socket       = null;
+  let typingTimer  = null;
+  let isTyping     = false;
+  const SERVER     = window.location.origin;   // same host
+
+  // ── user selection ─────────────────────────────────────────────────────────
+  function selectUser(u) {
+    currentUser = u;
+    document.querySelectorAll('.user-btn').forEach(b => b.classList.remove('selected'));
+    document.querySelector(`.${u.toLowerCase()}-btn`).classList.add('selected');
+    document.getElementById('passcode').focus();
+  }
+
+  // ── login ──────────────────────────────────────────────────────────────────
+  async function doLogin() {
+    const err = document.getElementById('login-error');
+    err.textContent = '';
+
+    if (!currentUser) { err.textContent = 'Pick a user first.'; return; }
+    const passcode = document.getElementById('passcode').value.trim();
+    if (!passcode)    { err.textContent = 'Enter your passcode.'; return; }
+
+    try {
+      const res  = await fetch(`${SERVER}/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: currentUser, passcode })
+      });
+      const data = await res.json();
+
+      if (data.success) {
+        userColor = data.color;
+        enterChat();
+      } else {
+        err.textContent = data.error || 'Wrong passcode.';
+        document.getElementById('passcode').value = '';
+      }
+    } catch {
+      err.textContent = 'Cannot reach server. Is chat_server.py running?';
+    }
+  }
+
+  // ── enter chat ─────────────────────────────────────────────────────────────
+  async function enterChat() {
+    document.getElementById('login-screen').style.display = 'none';
+    const chatEl = document.getElementById('chat-screen');
+    chatEl.classList.add('visible');
+
+    // Style send button
+    const sendBtn = document.getElementById('send-btn');
+    sendBtn.className = currentUser === 'H' ? 'h-mode' : 'a-mode';
+
+    // Load history
+    try {
+      const res  = await fetch(`${SERVER}/history`);
+      const msgs = await res.json();
+      msgs.forEach(renderMessage);
+    } catch {}
+
+    // Connect socket
+    socket = io(SERVER);
+
+    socket.on('connect', () => {
+      socket.emit('join', { username: currentUser });
+    });
+
+    socket.on('message', renderMessage);
+    socket.on('system',  renderSystem);
+    socket.on('online_users', renderOnline);
+    socket.on('typing', renderTyping);
+
+    scrollToBottom();
+    document.getElementById('msg-input').focus();
+  }
+
+  // ── render helpers ─────────────────────────────────────────────────────────
+  function renderMessage(msg) {
+    const area   = document.getElementById('messages-area');
+    const isMine = msg.username === currentUser;
+
+    const row = document.createElement('div');
+    row.className = 'msg-row ' + (isMine ? 'mine' : 'theirs');
+    if (isMine && currentUser === 'A') row.classList.add('a-user');
+
+    row.innerHTML = `
+      <div class="bubble">
+        <div class="bubble-name" style="color:${msg.color}">${msg.username}</div>
+        <div class="bubble-text">${escHtml(msg.text)}</div>
+        <div class="bubble-time">${msg.timestamp}</div>
+      </div>`;
+
+    area.appendChild(row);
+    scrollToBottom();
+  }
+
+  function renderSystem(msg) {
+    const area = document.getElementById('messages-area');
+    const div  = document.createElement('div');
+    div.className   = 'sys-msg';
+    div.textContent = `— ${msg.text} —`;
+    area.appendChild(div);
+    scrollToBottom();
+  }
+
+  function renderOnline(users) {
+    const pills = document.getElementById('online-pills');
+    pills.innerHTML = users.map(u =>
+      `<div class="pill pill-${u.toLowerCase()} pill-dot">${u}</div>`
+    ).join('');
+  }
+
+  let typingClear;
+  function renderTyping(data) {
+    const el = document.getElementById('typing-indicator');
+    if (data.username === currentUser) return;
+    if (data.typing) {
+      el.textContent = `${data.username} is typing…`;
+      clearTimeout(typingClear);
+      typingClear = setTimeout(() => el.textContent = '', 3000);
+    } else {
+      el.textContent = '';
+    }
+  }
+
+  // ── send ───────────────────────────────────────────────────────────────────
+  function sendMessage() {
+    const input = document.getElementById('msg-input');
+    const text  = input.value.trim();
+    if (!text || !socket) return;
+    socket.emit('message', { text });
+    input.value = '';
+    stopTyping();
+  }
+
+  function handleKey(e) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+  }
+
+  function handleTyping() {
+    if (!socket) return;
+    if (!isTyping) { isTyping = true; socket.emit('typing', { typing: true }); }
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(stopTyping, 2000);
+  }
+
+  function stopTyping() {
+    if (isTyping && socket) { isTyping = false; socket.emit('typing', { typing: false }); }
+  }
+
+  // ── logout ─────────────────────────────────────────────────────────────────
+  function logout() {
+    if (socket) { socket.disconnect(); socket = null; }
+    document.getElementById('chat-screen').classList.remove('visible');
+    document.getElementById('login-screen').style.display = 'flex';
+    document.getElementById('messages-area').innerHTML = '';
+    document.getElementById('online-pills').innerHTML  = '';
+    document.getElementById('passcode').value = '';
+    currentUser = null;
+    document.querySelectorAll('.user-btn').forEach(b => b.classList.remove('selected'));
+  }
+
+  // ── utils ──────────────────────────────────────────────────────────────────
+  function scrollToBottom() {
+    const a = document.getElementById('messages-area');
+    a.scrollTop = a.scrollHeight;
+  }
+
+  function escHtml(str) {
+    return str.replace(/&/g,'&amp;').replace(/</g,'&lt;')
+              .replace(/>/g,'&gt;').replace(/"/g,'&quot;')
+              .replace(/\n/g,'<br>');
+  }
+</script>
+</body>
+</html>
